@@ -1,25 +1,53 @@
-﻿# Inductive WPT Resonant Filter Design Tool (MVP)
+﻿# WPT Resonant Filter Design Tool (MVP)
 
-Python 3.11 project for fast frequency-domain exploration of an inductive WPT link using FHA.
+Python project for frequency-domain exploration and auto-design of inductive WPT compensation networks using FHA.
 
-## Features
+## Current Capabilities
 
-- Coupled-coil impedance matrix model with losses (`Lp`, `Rp`, `Ls`, `Rs`, `k`)
-- Two compensation topologies:
-  - `SS` (Series-Series)
-  - `SP` (Series-Parallel with secondary capacitor parallel to load)
-- FHA source model for ideal full bridge
-- Diode bridge DC-load to AC-load mapping approximation
-- Frequency sweep with gain and efficiency plots
-- Streamlit GUI
+- Coupled-coil AC model with copper losses (`Lp`, `Rp`, `Ls`, `Rs`, `k`)
+- Bridge model:
+  - full bridge
+  - half bridge
+- Rectifier model:
+  - diode bridge DC-to-AC equivalent load mapping (FHA approximation)
+- Supported topology candidates:
+  - `SS`
+  - `SP`
+  - `PS`
+  - `PP`
+  - `LCC-S`
+  - `LCC-P`
+- Manual mode:
+  - user enters component values
+- Auto Design mode:
+  - coarse log-grid search + local refinement
+  - ranks candidates by efficiency with target-error and constraint penalties
+- Constraints:
+  - coil RMS current limit
+  - capacitor RMS voltage limit
+- Sweeps and plots:
+  - gain vs frequency
+  - efficiency vs frequency
+  - input impedance phase vs frequency
+  - coil currents vs frequency
+  - capacitor voltage stress vs frequency
+  - efficiency vs load at fixed `f0` (Pin-windowed)
+  - efficiency vs Pin at fixed `f0`
+- In-app calculation guide page (toggle via `Show Guide` / `Hide Guide`)
 
 ## Project Layout
 
-- `src/wpt/models.py`: dataclasses/enums
-- `src/wpt/fha.py`: FHA utility models
-- `src/wpt/solver.py`: point solve and sweep
-- `app.py`: Streamlit GUI
-- `tests/`: basic solver and model tests
+- `app.py`: Streamlit UI
+- `run.bat`: one-command app launcher
+- `src/wpt/bridge.py`: bridge FHA source model
+- `src/wpt/coil.py`: coupled-coil helper functions
+- `src/wpt/rectifier.py`: rectifier/load mappings
+- `src/wpt/topologies.py`: topology definitions and variable bounds
+- `src/wpt/solver.py`: per-point network solve
+- `src/wpt/sweep.py`: frequency sweep helper
+- `src/wpt/metrics.py`: efficiency and constraint helpers
+- `src/wpt/optimize.py`: auto-design search/ranking
+- `tests/`: unit tests
 
 ## Quick Start
 
@@ -27,43 +55,67 @@ Python 3.11 project for fast frequency-domain exploration of an inductive WPT li
 python -m venv .venv
 . .venv/Scripts/activate
 pip install -r requirements.txt
+```
+
+Run app:
+
+```bash
 streamlit run app.py
 ```
 
-## Mathematical Model
+or on Windows:
 
-Primary/secondary mesh equations in phasor RMS form:
-
-```text
-[Zp   jωM] [Ip] = [Vs1]
-[jωM Zs ] [Is]   [ 0 ]
+```bash
+.\run.bat
 ```
 
-- `M = k*sqrt(Lp*Ls)`
-- `Zp = Rp + jωLp + 1/(jωCp)`
-- For `SS`: `Zs = Rs + jωLs + 1/(jωCs) + Rac`
-- For `SP`: `Zs = Rs + jωLs + (Zcs || Rac)`
+## Main Equations Used
 
-Copper losses included:
+Coupling and coil equations:
 
-- `P_Rp = |Ip|^2 Rp`
-- `P_Rs = |Is|^2 Rs`
+- `M = k * sqrt(Lp * Ls)`
+- `Vp = (Rp + j*w*Lp)Ip + j*w*M*Is`
+- `Vs = j*w*M*Ip + (Rs + j*w*Ls)Is`
 
-Efficiency reported as:
+Bridge fundamental RMS:
 
-- `eta = Pout / Pin`
+- Full bridge: `V1_rms = (2*sqrt(2)/pi) * Vdc`
+- Half bridge: `V1_rms = (sqrt(2)/pi) * Vdc`
 
-## FHA Approximations Documented
+Diode bridge load mapping approximation:
 
-- Full bridge fundamental RMS source:
-  - `Vs1_rms = (2*sqrt(2)/pi) * Vdc`
-- Diode bridge equivalent AC load (large output capacitor, FHA):
-  - `Rac ~= (8/pi^2) * Rdc`
+- `Rac ~= (8/pi^2) * Rload_dc`
 
-These approximations neglect diode drops, ripple, and non-sinusoidal conduction effects.
+Coil Q to series R mapping (if Q input mode is selected):
+
+- `Rp = w0*Lp/Qp`
+- `Rs = w0*Ls/Qs`
+- `w0 = 2*pi*f0`
+
+Efficiency reported:
+
+- `eta = Pout / Pin` (bounded to 0..1)
+- includes copper losses represented by `Rp`, `Rs`
+- excludes switching and detailed rectifier device losses
+
+## Auto Design Objective
+
+At `f0`, candidates are scored by:
+
+- `score = efficiency - w1*relative_target_error - w2*constraint_penalty`
+
+Default target handling:
+
+- target can be `Vout_dc` or `Pout`
+- load can be entered directly or derived from target values
+
+## Notes
+
+- This tool is an analytical MVP for design-space exploration.
+- Approximations (FHA, rectifier mapping) are explicitly used for speed.
 
 ## Run Tests
 
 ```bash
-pytest -q
+python -m pytest -q
 ```

@@ -15,12 +15,96 @@ from src.wpt.solver import solve_topology_point
 from src.wpt.sweep import sweep_frequency
 
 st.set_page_config(page_title="WPT Resonant Filter Design Tool", layout="wide")
+
+st.markdown(
+    """
+    <style>
+    html, body, [class*="css"]  { font-size: 20px; }
+    .stCaption, .stMarkdown p, .stText, .stMetricLabel, .stMetricValue {
+        font-size: 20px !important;
+    }
+    label, .stSelectbox label, .stNumberInput label, .stRadio label {
+        font-size: 19px !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 st.title("WPT Resonant Filter Design Tool")
 
 if "run_latched" not in st.session_state:
     st.session_state.run_latched = False
+if "show_explain" not in st.session_state:
+    st.session_state.show_explain = False
+
+
+def render_explanation_page() -> None:
+    st.subheader("Calculation Guide")
+    st.markdown("This page summarizes how the tool computes values and what each topology means.")
+
+    st.markdown("### 1) Core Electrical Model (FHA)")
+    st.markdown("Fundamental-frequency AC model with coupled coils:")
+    st.latex(r"M = k\sqrt{L_pL_s}")
+    st.latex(r"V_p = (R_p + j\omega L_p)I_p + j\omega M I_s")
+    st.latex(r"V_s = j\omega M I_p + (R_s + j\omega L_s)I_s")
+    st.markdown("Bridge fundamental RMS:")
+    st.latex(r"V_{1,\mathrm{rms}}=\frac{2\sqrt{2}}{\pi}V_{dc}\;\;(\mathrm{full\ bridge})")
+    st.latex(r"V_{1,\mathrm{rms}}=\frac{\sqrt{2}}{\pi}V_{dc}\;\;(\mathrm{half\ bridge})")
+    st.markdown("Diode bridge load mapping (approx.):")
+    st.latex(r"R_{ac}\approx\frac{8}{\pi^2}R_{load,dc}")
+
+    st.markdown("### 2) Implemented Topologies")
+    st.markdown("- `SS`: primary series capacitor, secondary series capacitor.")
+    st.markdown("- `SP`: primary series capacitor, secondary parallel capacitor.")
+    st.markdown("- `PS`: primary parallel capacitor, secondary series capacitor.")
+    st.markdown("- `PP`: primary parallel capacitor, secondary parallel capacitor.")
+    st.markdown("- `LCC-S`: LCC primary + secondary series capacitor.")
+    st.markdown("- `LCC-P`: LCC primary + secondary parallel capacitor.")
+    st.markdown("Primary LCC structure: `Lf: A->X`, `Cf: X->B`, `Cp: X->Y`, tank branch `Y->B`.")
+
+    st.markdown("### 3) Efficiency Definition")
+    st.markdown("Reported efficiency is AC-link efficiency in this model:")
+    st.latex(r"\eta=\frac{P_{out}}{P_{in}}")
+    st.latex(r"P_{in}=\Re\{V_{in,\mathrm{fund}}I_{in}^*\}")
+    st.markdown("- `Pout` is AC power delivered to equivalent load `Rac`.")
+    st.markdown("- Includes copper losses (`Rp`, `Rs`), excludes switching and detailed diode losses.")
+
+    st.markdown("### 4) How Component Values Are Obtained")
+    st.markdown("Manual mode: you enter component values directly.")
+    st.markdown("Resonance-based seed:")
+    st.latex(r"C\approx\frac{1}{(2\pi f_0)^2L}")
+    st.markdown("Auto mode ranking score:")
+    st.latex(r"\mathrm{score}=\eta-w_1\cdot\mathrm{target\_error}-w_2\cdot\mathrm{constraint\_penalty}")
+
+    st.markdown("### 5) Coil Loss Input (R vs Q)")
+    st.markdown("If Q is used at `f0`, equivalent series resistance is:")
+    st.latex(r"R_p=\frac{\omega_0L_p}{Q_p},\;\;R_s=\frac{\omega_0L_s}{Q_s},\;\;\omega_0=2\pi f_0")
+
+    st.markdown("### 6) Load/Target Rules")
+    st.markdown("Load can be computed from target:")
+    st.latex(r"R_{load,dc}=\frac{V_{out,dc}^2}{P_{out}}")
+    st.markdown("If provided values are inconsistent, the app warns.")
+
+    st.markdown("### 7) Plots Provided")
+    st.markdown("- Frequency sweep: gain, efficiency, phase(Zin), coil currents, capacitor voltages.")
+    st.markdown("- Fixed `f0` load sweep: efficiency vs `Rload_dc` within a selected `Pout` window.")
+
+    st.markdown("### 8) Notes")
+    st.markdown("- This is an analytical MVP for fast exploration.")
+    st.markdown("- LLC/LCL/LCCL families are not fully expanded yet in solver candidates.")
+    st.divider()
 
 with st.sidebar:
+    st.header("Help")
+    c_help_1, c_help_2 = st.columns(2)
+    with c_help_1:
+        if st.button("Show Guide"):
+            st.session_state.show_explain = True
+    with c_help_2:
+        if st.button("Hide Guide"):
+            st.session_state.show_explain = False
+
     st.header("Mode")
     mode = st.radio("Design mode", ["Manual", "Auto Design"], horizontal=True)
 
@@ -67,9 +151,9 @@ with st.sidebar:
     f_start_mhz = st.number_input("f start [MHz]", min_value=0.01, value=4.0)
     f_stop_mhz = st.number_input("f stop [MHz]", min_value=0.02, value=10.0)
     n_points = st.number_input("points", min_value=100, max_value=3000, value=500)
-    st.caption("Pout/Load sweep is evaluated at f0.")
-    pout_sweep_min_w = st.number_input("Pout sweep min [W]", min_value=0.0, value=0.0)
-    pout_sweep_max_w = st.number_input("Pout sweep max [W]", min_value=0.01, value=2.0)
+    st.caption("Pin/Load sweep is evaluated at f0.")
+    pin_sweep_min_w = st.number_input("Pin sweep min [W]", min_value=0.0, value=0.0)
+    pin_sweep_max_w = st.number_input("Pin sweep max [W]", min_value=0.01, value=2.0)
     load_sweep_points = st.number_input("load sweep points", min_value=30, max_value=800, value=240)
 
     manual_topology = st.selectbox("Manual topology", [t.value for t in Topology])
@@ -79,7 +163,10 @@ with st.sidebar:
 if run:
     st.session_state.run_latched = True
 
-if not st.session_state.run_latched:
+if st.session_state.show_explain:
+    render_explanation_page()
+
+if (not st.session_state.run_latched) and (not st.session_state.show_explain):
     st.info("Set parameters and click Run.")
     st.stop()
 
@@ -234,31 +321,41 @@ f_mhz = sweep["freq_hz"] / 1e6
 
 fig, ax = plt.subplots(3, 2, figsize=(12, 10), sharex=True)
 ax[0, 0].plot(f_mhz, sweep["gain_v"], lw=2)
+ax[0, 0].set_title("Voltage Gain vs Frequency")
 ax[0, 0].set_ylabel("Gain |Vout_fund/Vin_fund|")
+ax[0, 0].set_xlabel("Frequency [MHz]")
 ax[0, 0].grid(True, alpha=0.3)
 
 ax[0, 1].plot(f_mhz, 100.0 * sweep["efficiency"], lw=2, color="tab:green")
+ax[0, 1].set_title("Efficiency vs Frequency")
 ax[0, 1].set_ylabel("Efficiency [%]")
+ax[0, 1].set_xlabel("Frequency [MHz]")
 ax[0, 1].grid(True, alpha=0.3)
 
 ax[1, 0].plot(f_mhz, sweep["zin_phase_deg"], lw=2, color="tab:orange")
+ax[1, 0].set_title("Input Impedance Phase vs Frequency")
 ax[1, 0].set_ylabel("Phase(Zin) [deg]")
+ax[1, 0].set_xlabel("Frequency [MHz]")
 ax[1, 0].grid(True, alpha=0.3)
 
 ax[1, 1].plot(f_mhz, sweep["ip_rms_a"], lw=2, label="Ip")
 ax[1, 1].plot(f_mhz, sweep["is_rms_a"], lw=2, label="Is")
+ax[1, 1].set_title("Coil Currents vs Frequency")
 ax[1, 1].set_ylabel("Coil Currents [A rms]")
+ax[1, 1].set_xlabel("Frequency [MHz]")
 ax[1, 1].legend()
 ax[1, 1].grid(True, alpha=0.3)
 
 ax[2, 0].plot(f_mhz, sweep["vcap_primary_rms_v"], lw=2, label="Vcap,p")
 ax[2, 0].plot(f_mhz, sweep["vcap_secondary_rms_v"], lw=2, label="Vcap,s")
+ax[2, 0].set_title("Capacitor Voltage Stress vs Frequency")
 ax[2, 0].set_ylabel("Cap Voltages [V rms]")
 ax[2, 0].set_xlabel("Frequency [MHz]")
 ax[2, 0].legend()
 ax[2, 0].grid(True, alpha=0.3)
 
 ax[2, 1].axis("off")
+ax[2, 1].set_title("Sweep Summary")
 summary = [
     f"f0 = {spec.f0_hz/1e6:.3f} MHz",
     f"Bridge = {spec.bridge_type.value}, Rectifier = {spec.rectifier_type.value}",
@@ -294,9 +391,9 @@ st.text(
     )
 )
 
-st.subheader("Efficiency vs Load @ f0 (Pout-windowed)")
-if pout_sweep_max_w <= pout_sweep_min_w:
-    st.warning("Pout sweep max must be greater than min.")
+st.subheader("Efficiency vs Load @ f0 (Pin-windowed)")
+if pin_sweep_max_w <= pin_sweep_min_w:
+    st.warning("Pin sweep max must be greater than min.")
 else:
     r_min = max(0.05, r_load_dc / 20.0)
     r_max = max(r_min * 1.1, r_load_dc * 20.0)
@@ -304,6 +401,7 @@ else:
 
     load_vals = []
     pout_vals = []
+    pin_vals = []
     eff_vals = []
 
     for rdc in r_grid:
@@ -326,38 +424,58 @@ else:
             bridge_series_r_ohm=bridge_r,
         )
         pt_i = solve_topology_point(inputs_i, spec.f0_hz)
-        if pout_sweep_min_w <= pt_i.p_out_w <= pout_sweep_max_w:
+        if pin_sweep_min_w <= pt_i.p_in_w <= pin_sweep_max_w:
             load_vals.append(float(rdc))
             pout_vals.append(float(pt_i.p_out_w))
+            pin_vals.append(float(pt_i.p_in_w))
             eff_vals.append(float(100.0 * pt_i.efficiency))
 
     if len(load_vals) < 2:
         st.warning(
-            "No sufficient points found in the selected Pout window. "
-            "Widen the Pout sweep range."
+            "No sufficient points found in the selected Pin window. "
+            "Widen the Pin sweep range."
         )
     else:
         order = np.argsort(np.array(load_vals))
         load_arr = np.array(load_vals)[order]
         pout_arr = np.array(pout_vals)[order]
+        pin_arr = np.array(pin_vals)[order]
         eff_arr = np.array(eff_vals)[order]
 
         fig2, ax2 = plt.subplots(1, 2, figsize=(12, 4.5))
         ax2[0].plot(load_arr, eff_arr, lw=2, color="tab:blue")
+        ax2[0].set_title("Efficiency vs Load")
         ax2[0].set_xscale("log")
         ax2[0].set_xlabel("Rload_dc [ohm]")
         ax2[0].set_ylabel("Efficiency [%]")
         ax2[0].grid(True, alpha=0.3)
 
-        order_p = np.argsort(pout_arr)
-        ax2[1].plot(pout_arr[order_p], eff_arr[order_p], lw=2, color="tab:red")
-        ax2[1].set_xlabel("Pout [W]")
+        ax2[1].set_title("Efficiency vs Pin")
+        ax2[1].scatter(pin_arr, eff_arr, s=12, alpha=0.25, color="tab:red", label="samples")
+        n_bins = max(8, min(40, len(pin_arr) // 4))
+        pin_min = float(np.min(pin_arr))
+        pin_max = float(np.max(pin_arr))
+        bins = np.linspace(pin_min, pin_max, n_bins + 1)
+        x_mid = []
+        y_mean = []
+        for i in range(n_bins):
+            left = bins[i]
+            right = bins[i + 1]
+            m = (pin_arr >= left) & (pin_arr < right if i < n_bins - 1 else pin_arr <= right)
+            if np.any(m):
+                x_mid.append(0.5 * (left + right))
+                y_mean.append(float(np.mean(eff_arr[m])))
+        if len(x_mid) >= 2:
+            ax2[1].plot(x_mid, y_mean, lw=2.2, color="tab:red", label="binned mean")
+        ax2[1].set_xlabel("Pin [W]")
         ax2[1].set_ylabel("Efficiency [%]")
+        ax2[1].set_xlim(pin_min, pin_max)
+        ax2[1].legend()
         ax2[1].grid(True, alpha=0.3)
 
         fig2.tight_layout()
         st.pyplot(fig2)
         st.caption(
             f"Windowed points: {len(load_arr)} | "
-            f"Pout range shown: {pout_arr.min():.4f}..{pout_arr.max():.4f} W"
+            f"Pin range shown: {pin_arr.min():.4f}..{pin_arr.max():.4f} W"
         )
